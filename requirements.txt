@@ -1,0 +1,11 @@
+numpy>=1.26
+matplotlib>=3.8
+scikit-learn>=1.4
+torch>=2.3
+torchvision>=0.18
+pillow>=10
+nbformat
+nbclient
+ipykernel
+reportlab
+pygments

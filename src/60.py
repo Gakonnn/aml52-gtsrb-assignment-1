@@ -1,8 +1,13 @@
 # %%
 # md
 ## B3  /  Training from scratch
-This network keeps spatial information through a final 4 by 4 map. Each stage uses two learned filters in succession, batch normalisation and a 2 by 2 reduction. The last layer can distinguish a left arrow from a right arrow even if the same local features fire. Augmentation uses mild affine transformations and noise. A one-cycle schedule increases the step size early and anneals it near the end.
+This network keeps spatial information through a final 4 by 4 map. A strided 5 by 5 stem and two max pools reduce the resolution. The next 3 by 3 layers have 32, 48, 64 and 96 channels. The last layer can distinguish a left arrow from a right arrow even if the same local features fire. Augmentation uses mild affine transformations and noise. A one-cycle schedule increases the step size early and anneals it near the end.
 # %%
+# Avoid a native MPS crash on macOS 14 in the local PyTorch build.
+if device=='mps' and int(platform.mac_ver()[0].split('.')[0])<15:
+    device = 'cpu'
+print('Training device',device)
+
 def seed_torch():
     random.seed(s)
     torch.manual_seed(s)
@@ -11,15 +16,14 @@ def seed_torch():
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
-def sign_net(width=32):
-    layers, ci = [],3
-    for co in [width,2*width,4*width]:
-        layers.extend([nn.Conv2d(ci,co,3,padding=1,bias=False),nn.BatchNorm2d(co),
-                       nn.ReLU(),nn.Conv2d(co,co,3,padding=1,bias=False),
-                       nn.MaxPool2d(2),nn.BatchNorm2d(co),nn.ReLU(),nn.Dropout2d(.08)])
-        ci = co
-    return nn.Sequential(*layers,nn.Flatten(),nn.Linear(ci*16,256,bias=False),
-                         nn.BatchNorm1d(256),nn.ReLU(),nn.Dropout(.3),nn.Linear(256,K))
+def sign_net(width=16):
+    def block(ci,co,k=3,stride=1):
+        return nn.Sequential(nn.Conv2d(ci,co,k,stride,padding=k//2,bias=False),
+                             nn.BatchNorm2d(co),nn.ReLU())
+    return nn.Sequential(block(3,width,5,2),block(width,32),nn.MaxPool2d(2),
+                         block(32,48),block(48,64),nn.MaxPool2d(2),
+                         block(64,96),nn.Flatten(),nn.Linear(96*16,192,bias=False),
+                         nn.BatchNorm1d(192),nn.ReLU(),nn.Dropout(.3),nn.Linear(192,K))
 
 def tensor_batch(x):
     t = torch.as_tensor(x,device=device,dtype=torch.float32).permute(0,3,1,2)
@@ -56,7 +60,7 @@ def torch_scores(net,images,tta=False):
         batches.append(z.cpu().numpy())
     return np.vstack(batches)
 # %%
-def fit_torch(fit,valid,epochs,width=32,bs=256,lr=.004):
+def fit_torch(fit,valid,epochs,width=16,bs=256,lr=.004):
     seed_torch()
     gen = rng()
     net = sign_net(width).to(device,memory_format=torch.channels_last)
@@ -94,6 +98,8 @@ def fit_torch(fit,valid,epochs,width=32,bs=256,lr=.004):
         else:
             v,vloss = None,None
         history.append([ce,acc,vloss,v,time.perf_counter()-t])
+        with open('epochs.csv','a',encoding='utf8') as f:
+            csv.writer(f).writerow([RUN,len(fit),epoch+1,*history[-1]])
         if epoch==0 or (epoch+1)%5==0 or epoch==epochs-1:
             print(f'{epoch+1:2} train {acc:.3%}  val {v}  {history[-1][-1]:.2f} s')
     if valid is not None:
@@ -107,7 +113,7 @@ def fit_torch(fit,valid,epochs,width=32,bs=256,lr=.004):
            selected_epoch=chosen,history=history)
     return net,np.array(history),chosen
 # %%
-deep,deep_hist,chosen = fit_torch(tr,va,35)
+deep,deep_hist,chosen = fit_torch(tr,va,20)
 curves(deep_hist,'PyTorch CNN')
 print('Selected epoch',chosen)
 # %%

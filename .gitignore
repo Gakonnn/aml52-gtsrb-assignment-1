@@ -6,3 +6,5 @@ __pycache__/
 *.pt
 *.log
 .DS_Store
+Part_A/
+AML_3061_with_A.pdf

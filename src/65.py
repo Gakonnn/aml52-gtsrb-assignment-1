@@ -33,8 +33,7 @@ def fit_colour(epochs=24,lr=.003):
         t = time.perf_counter()
         order = gen.permutation(tr)
         loss_sum,count = 0.,0
-        for j in range(0,len(order),256):
-            idx = order[j:j+256]
+        for idx in np.array_split(order,(len(order)+255)//256):
             batch = translate(X[idx],gen,2)
             net.zero()
             z = net(colour_input(batch))
